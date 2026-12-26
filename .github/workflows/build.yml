@@ -35,6 +35,7 @@ jobs:
           NDK_DIR=$(ls -d ${ANDROID_NDK_HOME:-/usr/local/lib/android/sdk/ndk/*} 2>/dev/null | tail -1)
           echo "NDK: $NDK_DIR"
           cmake -S jni -B build/native \
+            -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
             -DCMAKE_TOOLCHAIN_FILE="$NDK_DIR/build/cmake/android.toolchain.cmake" \
             -DANDROID_ABI=arm64-v8a \
             -DANDROID_PLATFORM=android-26 \
