@@ -11,29 +11,50 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Build hook dex
+        run: |
+          set -e
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          AJ=$(ls -d "$ANDROID_HOME"/platforms/android-* | sort -V | tail -1)/android.jar
+          echo "build-tools: $BT"; echo "android.jar: $AJ"
+          mkdir -p build/classes build/dex
+          javac -source 8 -target 8 -bootclasspath "$AJ" -d build/classes $(find java -name '*.java')
+          "$BT/d8" --lib "$AJ" --min-api 26 --output build/dex build/classes
+          python3 - <<'PY'
+          data = open('build/dex/classes.dex', 'rb').read()
+          with open('jni/hook_dex.h', 'w') as f:
+              f.write('static const unsigned char kHookDex[] = {' + ','.join(map(str, data)) + '};\n')
+              f.write('static const unsigned int kHookDexSize = %d;\n' % len(data))
+          print('dex bytes:', len(data))
+          PY
+
       - name: Build module library
         run: |
           set -e
           NDK_DIR=$(ls -d ${ANDROID_NDK_HOME:-/usr/local/lib/android/sdk/ndk/*} 2>/dev/null | tail -1)
           echo "NDK: $NDK_DIR"
-          cmake -S jni -B build \
+          cmake -S jni -B build/native \
             -DCMAKE_TOOLCHAIN_FILE="$NDK_DIR/build/cmake/android.toolchain.cmake" \
             -DANDROID_ABI=arm64-v8a \
             -DANDROID_PLATFORM=android-26 \
             -DCMAKE_BUILD_TYPE=Release
-          cmake --build build -j"$(nproc)"
-          ls -l build/libvelorahook.so
+          cmake --build build/native -j"$(nproc)"
+          ls -l build/native/libvelorahook.so
 
       - name: Package module zip
         run: |
           set -e
           mkdir -p pkg/zygisk
-          cp build/libvelorahook.so pkg/zygisk/arm64-v8a.so
+          cp build/native/libvelorahook.so pkg/zygisk/arm64-v8a.so
           cp module/module.prop pkg/
-          cd pkg && zip -r ../VeloraHook-v0.1.0.zip . && cd ..
-          ls -l VeloraHook-v0.1.0.zip
+          cd pkg && zip -r ../VeloraHook-v0.2.0.zip . && cd ..
+          ls -l VeloraHook-v0.2.0.zip
 
       - uses: actions/upload-artifact@v4
         with:
           name: VeloraHook-module
           path: VeloraHook-*.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: libvelorahook
+          path: build/native/libvelorahook.so

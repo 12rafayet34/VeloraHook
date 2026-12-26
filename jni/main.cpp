@@ -1,32 +1,238 @@
-// VeloraHook — native Zygisk module (runs under YukiZygisk).
-// Stage 1: prove injection works for the three targets YukiZygisk / system_server / GMS / Maps.
-// Stage 2 will add the ART hooks (Location, LocationManager, FusedLocation, AppOps, Settings).
+// VeloraHook — native Zygisk module (runs under YukiZygisk), stage 2.
+// Hooks the location APIs inside system_server, GMS and Maps with LSPlant (ART hook)
+// + ShadowHook (inline hook) + xDL (symbol lookup). No Xposed / Vector involved.
 
 #include <jni.h>
 #include <android/log.h>
 
 #include <cstring>
+#include <mutex>
 #include <string>
+#include <string_view>
+#include <unordered_map>
+
+#include <lsplant.hpp>
+#include <shadowhook.h>
+#include <xdl.h>
 
 #include "zygisk.hpp"
+#include "hook_dex.h"
 
 #define TAG "vhook"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, TAG, __VA_ARGS__)
+#define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, TAG, __VA_ARGS__)
 
 namespace {
 
-const char* kTargets[] = {
-    "com.google.android.gms",
-    "com.google.android.apps.maps",
-};
-
 bool is_target(const char* name) {
   if (!name) return false;
+  static const char* kTargets[] = {"com.google.android.gms", "com.google.android.apps.maps"};
   for (const char* t : kTargets) {
     const size_t n = strlen(t);
     if (strncmp(name, t, n) == 0 && (name[n] == '\0' || name[n] == ':')) return true;
   }
   return false;
+}
+
+struct Hs {
+  std::mutex mu;
+  std::unordered_map<void*, void*> stubs;
+};
+
+Hs& hs() {
+  static Hs* h = new Hs();
+  return *h;
+}
+
+bool init_lsplant(JNIEnv* env) {
+  static std::once_flag once;
+  static bool ok = false;
+  std::call_once(once, [&]() {
+    shadowhook_init(SHADOWHOOK_MODE_UNIQUE, false);
+
+    void* art = xdl_open("libart.so", XDL_DEFAULT);
+    if (!art) {
+      LOGE("libart.so not found");
+      return;
+    }
+
+    lsplant::InitInfo info{};
+    info.inline_hooker = [](void* target, void* hooker) -> void* {
+      void* backup = nullptr;
+      void* stub = shadowhook_hook_func_addr(target, hooker, &backup);
+      if (!stub) return nullptr;
+      std::lock_guard<std::mutex> g(hs().mu);
+      hs().stubs[target] = stub;
+      return backup;
+    };
+    info.inline_unhooker = [](void* func) -> bool {
+      Hs& h = hs();
+      void* stub = nullptr;
+      {
+        std::lock_guard<std::mutex> g(h.mu);
+        auto it = h.stubs.find(func);
+        if (it == h.stubs.end()) return false;
+        stub = it->second;
+        h.stubs.erase(it);
+      }
+      return shadowhook_unhook(stub) == 0;
+    };
+    info.art_symbol_resolver = [art](std::string_view sym) -> void* {
+      std::string name(sym);
+      void* p = xdl_sym(art, name.c_str(), nullptr);
+      return p ? p : xdl_dsym(art, name.c_str(), nullptr);
+    };
+    info.generated_class_name = "VHooker_";
+    info.generated_source_name = "vh";
+    info.generated_field_name = "bk";
+    info.generated_method_name = "{target}";
+
+    ok = lsplant::Init(env, info);
+    LOGI("lsplant init: %s", ok ? "ok" : "FAILED");
+  });
+  return ok;
+}
+
+jclass g_vhook = nullptr;
+jmethodID g_ctor = nullptr;
+jmethodID g_cb_mid = nullptr;
+jfieldID g_id_fid = nullptr;
+jfieldID g_backup_fid = nullptr;
+
+bool load_dex(JNIEnv* env) {
+  if (g_vhook) return true;
+
+  jobject buf = env->NewDirectByteBuffer(const_cast<unsigned char*>(kHookDex), kHookDexSize);
+  jclass cl = env->FindClass("java/lang/ClassLoader");
+  jmethodID get_sys = env->GetStaticMethodID(cl, "getSystemClassLoader", "()Ljava/lang/ClassLoader;");
+  jobject parent = env->CallStaticObjectMethod(cl, get_sys);
+
+  jclass imd = env->FindClass("dalvik/system/InMemoryDexClassLoader");
+  jmethodID ctor = env->GetMethodID(imd, "<init>", "(Ljava/nio/ByteBuffer;Ljava/lang/ClassLoader;)V");
+  jobject loader = env->NewObject(imd, ctor, buf, parent);
+  if (!loader) {
+    LOGE("dex loader failed");
+    env->ExceptionClear();
+    return false;
+  }
+
+  jmethodID load = env->GetMethodID(cl, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;");
+  jstring name = env->NewStringUTF("com.velora.hook.VHook");
+  auto cls = (jclass) env->CallObjectMethod(loader, load, name);
+  if (!cls) {
+    LOGE("VHook class not found");
+    env->ExceptionClear();
+    return false;
+  }
+
+  g_vhook = (jclass) env->NewGlobalRef(cls);
+  g_ctor = env->GetMethodID(g_vhook, "<init>", "()V");
+  g_cb_mid = env->GetMethodID(g_vhook, "cb", "([Ljava/lang/Object;)Ljava/lang/Object;");
+  g_id_fid = env->GetFieldID(g_vhook, "id", "I");
+  g_backup_fid = env->GetFieldID(g_vhook, "backup", "Ljava/lang/reflect/Method;");
+  if (!g_ctor || !g_cb_mid || !g_id_fid || !g_backup_fid) {
+    env->ExceptionClear();
+    LOGE("VHook fields missing");
+    return false;
+  }
+  return true;
+}
+
+void set_resolver(JNIEnv* env) {
+  if (!g_vhook) return;
+  jobject resolver = nullptr;
+
+  jclass at = env->FindClass("android/app/ActivityThread");
+  if (at) {
+    jmethodID cur = env->GetStaticMethodID(at, "currentActivityThread", "()Landroid/app/ActivityThread;");
+    jobject th = cur ? env->CallStaticObjectMethod(at, cur) : nullptr;
+    if (th) {
+      jclass ctx_cls = env->FindClass("android/content/Context");
+      jmethodID get_cr = env->GetMethodID(ctx_cls, "getContentResolver", "()Landroid/content/ContentResolver;");
+      jmethodID get_app = env->GetMethodID(at, "getApplication", "()Landroid/app/Application;");
+      jobject app = get_app ? env->CallObjectMethod(th, get_app) : nullptr;
+      if (app) resolver = env->CallObjectMethod(app, get_cr);
+      if (!resolver) {
+        jmethodID get_sys = env->GetMethodID(at, "getSystemContext", "()Landroid/app/ContextImpl;");
+        jobject sys_ctx = get_sys ? env->CallObjectMethod(th, get_sys) : nullptr;
+        if (sys_ctx) resolver = env->CallObjectMethod(sys_ctx, get_cr);
+      }
+    }
+  }
+  if (env->ExceptionCheck()) env->ExceptionClear();
+  if (!resolver) {
+    LOGE("no ContentResolver");
+    return;
+  }
+  jfieldID cr_fid = env->GetStaticFieldID(g_vhook, "cr", "Landroid/content/ContentResolver;");
+  if (cr_fid) env->SetStaticObjectField(g_vhook, cr_fid, resolver);
+  LOGI("resolver set");
+}
+
+void hook_one(JNIEnv* env, jclass cls, const char* name, const char* sig, int id, bool is_static) {
+  if (!cls) return;
+  jmethodID mid = is_static ? env->GetStaticMethodID(cls, name, sig) : env->GetMethodID(cls, name, sig);
+  if (!mid) {
+    env->ExceptionClear();
+    LOGI("skip %s (not found)", name);
+    return;
+  }
+  jobject target = env->ToReflectedMethod(cls, mid, is_static ? JNI_TRUE : JNI_FALSE);
+  if (!target) {
+    env->ExceptionClear();
+    return;
+  }
+  jobject hooker = env->NewObject(g_vhook, g_ctor);
+  if (!hooker) {
+    env->ExceptionClear();
+    return;
+  }
+  env->SetIntField(hooker, g_id_fid, id);
+  jobject cb = env->ToReflectedMethod(g_vhook, g_cb_mid, JNI_FALSE);
+  jobject backup = lsplant::Hook(env, target, hooker, cb);
+  if (backup) {
+    env->SetObjectField(hooker, g_backup_fid, backup);
+    env->NewGlobalRef(hooker);
+    LOGI("hooked %s", name);
+  } else {
+    env->ExceptionClear();
+    LOGE("hook failed %s", name);
+  }
+}
+
+bool g_installed = false;
+
+void install_hooks(JNIEnv* env) {
+  if (g_installed) return;
+  g_installed = true;
+  if (!init_lsplant(env)) return;
+  if (!load_dex(env)) return;
+  set_resolver(env);
+
+  jclass loc = env->FindClass("android/location/Location");
+  hook_one(env, loc, "getLatitude", "()D", 1, false);
+  hook_one(env, loc, "getLongitude", "()D", 2, false);
+  hook_one(env, loc, "isMock", "()Z", 3, false);
+  hook_one(env, loc, "isFromMockProvider", "()Z", 4, false);
+  hook_one(env, loc, "setMock", "(Z)V", 5, false);
+  env->ExceptionClear();
+
+  jclass lm = env->FindClass("android/location/LocationManager");
+  hook_one(env, lm, "getLastKnownLocation",
+           "(Ljava/lang/String;)Landroid/location/Location;", 6, false);
+  env->ExceptionClear();
+
+  jclass appops = env->FindClass("android/app/AppOpsManager");
+  hook_one(env, appops, "checkOp", "(Ljava/lang/String;ILjava/lang/String;)I", 7, false);
+  hook_one(env, appops, "checkOpNoThrow", "(Ljava/lang/String;ILjava/lang/String;)I", 8, false);
+  hook_one(env, appops, "checkOp", "(Ljava/lang/String;I)I", 9, false);
+  hook_one(env, appops, "checkOpNoThrow", "(Ljava/lang/String;I)I", 10, false);
+  env->ExceptionClear();
+
+  jclass secure = env->FindClass("android/provider/Settings$Secure");
+  hook_one(env, secure, "getString",
+           "(Landroid/content/ContentResolver;Ljava/lang/String;)Ljava/lang/String;", 11, true);
+  env->ExceptionClear();
 }
 
 class VeloraHook : public zygisk::ModuleBase {
@@ -48,27 +254,38 @@ class VeloraHook : public zygisk::ModuleBase {
       target_ = is_target(n);
       env_->ReleaseStringUTFChars(args->nice_name, n);
     }
-    if (target_) LOGI("pre-app %s", name_.c_str());
   }
 
   void postAppSpecialize(const zygisk::AppSpecializeArgs*) override {
     if (!target_) return;
-    LOGI("injected %s", name_.c_str());
-    // stage 2: install hooks here
+    JNIEnv* env = get_env();
+    if (!env) return;
+    LOGI("inject %s", name_.c_str());
+    install_hooks(env);
   }
 
   void preServerSpecialize(zygisk::ServerSpecializeArgs*) override {
     target_ = true;
     name_ = "system_server";
-    LOGI("pre-server");
   }
 
   void postServerSpecialize(const zygisk::ServerSpecializeArgs*) override {
-    LOGI("injected system_server");
-    // stage 2: install hooks here
+    JNIEnv* env = get_env();
+    if (!env) return;
+    LOGI("inject system_server");
+    install_hooks(env);
   }
 
  private:
+  JNIEnv* get_env() {
+    if (!vm_) return nullptr;
+    JNIEnv* env = nullptr;
+    if (vm_->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) {
+      if (vm_->AttachCurrentThread(&env, nullptr) != JNI_OK) return nullptr;
+    }
+    return env;
+  }
+
   zygisk::Api* api_ = nullptr;
   JNIEnv* env_ = nullptr;
   JavaVM* vm_ = nullptr;
