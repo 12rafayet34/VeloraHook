@@ -6,6 +6,7 @@
 #include <android/log.h>
 
 #include <cstring>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <string_view>
