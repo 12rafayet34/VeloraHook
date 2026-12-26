@@ -27,6 +27,13 @@ endif()
 # ---- LSPlant (ART hook engine) ----
 set(LSPLANT_BUILD_SHARED OFF CACHE BOOL "" FORCE)
 add_subdirectory(${lsplant_SOURCE_DIR}/lsplant/src/main/jni ${CMAKE_BINARY_DIR}/lsplant)
+# lsplant.hpp uses std::function without including <functional>
+if(TARGET lsplant_static)
+  target_compile_options(lsplant_static PRIVATE -include functional -include optional -include algorithm)
+endif()
+if(TARGET lsplant)
+  target_compile_options(lsplant PRIVATE -include functional -include optional -include algorithm)
+endif()
 
 # ---- ShadowHook + bundled xDL (inline hook + ELF symbol lookup) ----
 set(SH_DIR ${shadowhook_SOURCE_DIR}/shadowhook/src/main/cpp)
