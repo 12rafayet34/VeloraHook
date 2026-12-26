@@ -22,6 +22,7 @@ public class VHook {
     private static final long CACHE_MS = 250;
 
     private static long lastRead = 0;
+    private static long lastMark = 0;
     private static boolean play = false;
     private static double lat = 0d, lon = 0d;
     private static float acc = 5f, speed = 0f, bearing = 0f;
@@ -90,8 +91,20 @@ public class VHook {
         return l;
     }
 
+    /** Tells the Velora app that the hook is alive (same call MainHook used to make). */
+    public static void markActive() {
+        try {
+            ContentResolver r = cr;
+            if (r == null) return;
+            r.call(URI, "set_hook_active", null, null);
+            lastMark = SystemClock.elapsedRealtime();
+        } catch (Throwable ignored) {
+        }
+    }
+
     private static void refresh() {
         long now = SystemClock.elapsedRealtime();
+        if (now - lastMark > 60000L) markActive();
         if (now - lastRead < CACHE_MS) return;
         lastRead = now;
         try {

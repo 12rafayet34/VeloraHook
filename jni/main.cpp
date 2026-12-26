@@ -167,7 +167,10 @@ void set_resolver(JNIEnv* env) {
   }
   jfieldID cr_fid = env->GetStaticFieldID(g_vhook, "cr", "Landroid/content/ContentResolver;");
   if (cr_fid) env->SetStaticObjectField(g_vhook, cr_fid, resolver);
-  LOGI("resolver set");
+  jmethodID mark = env->GetStaticMethodID(g_vhook, "markActive", "()V");
+  if (mark) env->CallStaticVoidMethod(g_vhook, mark);
+  if (env->ExceptionCheck()) env->ExceptionClear();
+  LOGI("resolver set, marked active");
 }
 
 void hook_one(JNIEnv* env, jclass cls, const char* name, const char* sig, int id, bool is_static) {
