@@ -318,20 +318,23 @@ class VeloraHook : public zygisk::ModuleBase {
     api_ = api;
     env_ = env;
     if (env) env->GetJavaVM(&vm_);
-    LOGI("loaded");
+    LOGI("loaded env=%d vm=%d api=%d", env != nullptr, vm_ != nullptr, api != nullptr);
   }
 
   void preAppSpecialize(zygisk::AppSpecializeArgs* args) override {
     target_ = false;
     name_.clear();
+    LOGI("preApp env=%d args=%d", env_ != nullptr, args != nullptr);
     if (!env_ || !args || !args->nice_name) return;
     const char* n = env_->GetStringUTFChars(args->nice_name, nullptr);
     if (n) {
       name_ = n;
       env_->ReleaseStringUTFChars(args->nice_name, n);
     }
+    LOGI("preApp name='%s'", name_.c_str());
     if (name_.empty()) return;
     int dir_fd = api_ ? api_->getModuleDir() : -1;
+    LOGI("module dir fd=%d", dir_fd);
     Config cfg = read_config(dir_fd);
     if (dir_fd >= 0) close(dir_fd);
     target_ = cfg.enabled && is_target(cfg, name_.c_str());
