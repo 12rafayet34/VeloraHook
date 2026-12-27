@@ -242,9 +242,15 @@ jobject resolve_content_resolver(JNIEnv* env) {
       jobject app = get_app ? env->CallObjectMethod(th, get_app) : nullptr;
       if (app) resolver = env->CallObjectMethod(app, get_cr);
       if (!resolver) {
-        jmethodID get_sys = env->GetMethodID(at, "getSystemContext", "()Landroid/app/ContextImpl;");
-        jobject sys_ctx = get_sys ? env->CallObjectMethod(th, get_sys) : nullptr;
-        if (sys_ctx) resolver = env->CallObjectMethod(sys_ctx, get_cr);
+        // Only system_server (uid 1000) / root have no Application object. For normal apps
+        // (GMS uid 10110 etc.) the system context's resolver reports calling package "android"
+        // and every query fails with SecurityException — so keep retrying instead.
+        const uid_t uid = getuid();
+        if (uid == 1000 || uid == 0) {
+          jmethodID get_sys = env->GetMethodID(at, "getSystemContext", "()Landroid/app/ContextImpl;");
+          jobject sys_ctx = get_sys ? env->CallObjectMethod(th, get_sys) : nullptr;
+          if (sys_ctx) resolver = env->CallObjectMethod(sys_ctx, get_cr);
+        }
       }
     }
   }
