@@ -69,6 +69,8 @@ Config read_config(int dir_fd) {
   return c;
 }
 
+JavaVM* g_vm = nullptr;
+
 bool is_target(const Config& c, const char* name) {
   if (!name) return false;
   for (const std::string& t : c.targets) {
@@ -219,12 +221,12 @@ jobject resolve_content_resolver(JNIEnv* env) {
   return resolver;
 }
 
-void set_resolver(JNIEnv* env) {
+bool set_resolver(JNIEnv* env) {
   if (!g_vhook) return;
   jobject resolver = resolve_content_resolver(env);
   if (!resolver) {
-    LOGE("no ContentResolver yet (will retry lazily)");
-    return;
+    LOGE("no ContentResolver yet (will retry in background)");
+    return false;
   }
   jfieldID cr_fid = env->GetStaticFieldID(g_vhook, "cr", "Landroid/content/ContentResolver;");
   if (cr_fid) env->SetStaticObjectField(g_vhook, cr_fid, resolver);
@@ -232,6 +234,28 @@ void set_resolver(JNIEnv* env) {
   if (mark) env->CallStaticVoidMethod(g_vhook, mark);
   if (env->ExceptionCheck()) env->ExceptionClear();
   LOGI("resolver set, marked active");
+  return true;
+}
+
+void start_lazy_resolver(JavaVM* vm) {
+  if (!vm) return;
+  LOGI("lazy resolver thread starting");
+  std::thread([vm]() {
+    for (int i = 0; i < 30; ++i) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(300));
+      JNIEnv* env = nullptr;
+      bool attached = false;
+      if (vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) {
+        if (vm->AttachCurrentThread(&env, nullptr) != JNI_OK) continue;
+        attached = true;
+      }
+      if (env && g_vhook && set_resolver(env)) {
+        LOGI("lazy resolver done");
+        break;
+      }
+      if (attached) vm->DetachCurrentThread();
+    }
+  }).detach();
 }
 
 void hook_one(JNIEnv* env, jclass cls, const char* name, const char* sig, int id, bool is_static) {
@@ -272,7 +296,7 @@ void install_hooks(JNIEnv* env) {
   g_installed = true;
   if (!init_lsplant(env)) { LOGE("install: lsplant init failed"); return; }
   if (!load_dex(env)) { LOGE("install: dex load failed"); return; }
-  set_resolver(env);
+  if (!set_resolver(env)) start_lazy_resolver(g_vm);
 
   jclass loc = env->FindClass("android/location/Location");
   hook_one(env, loc, "getLatitude", "()D", 1, false);
@@ -327,7 +351,7 @@ class VeloraHook : public zygisk::ModuleBase {
   void onLoad(zygisk::Api* api, JNIEnv* env) override {
     api_ = api;
     env_ = env;
-    if (env) env->GetJavaVM(&vm_);
+    if (env) { env->GetJavaVM(&vm_); g_vm = vm_; }
     LOGI("loaded env=%d vm=%d api=%d", env != nullptr, vm_ != nullptr, api != nullptr);
   }
 
@@ -395,10 +419,5 @@ class VeloraHook : public zygisk::ModuleBase {
 };
 
 }  // namespace
-
-extern "C" JNIEXPORT void JNICALL
-Java_com_velora_hook_VHook_resolveCr(JNIEnv* env, jclass) {
-  set_resolver(env);
-}
 
 REGISTER_ZYGISK_MODULE(VeloraHook)
