@@ -9,7 +9,8 @@ include(FetchContent)
 FetchContent_Declare(lsplant
   GIT_REPOSITORY https://github.com/LSPosed/LSPlant.git
   GIT_TAG v5.1
-  GIT_SHALLOW TRUE)
+  GIT_SHALLOW TRUE
+  PATCH_COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/patch_lsplant.py)
 FetchContent_Declare(shadowhook
   GIT_REPOSITORY https://github.com/bytedance/android-inline-hook.git
   GIT_TAG main
