@@ -5,8 +5,12 @@
 #include <jni.h>
 #include <android/log.h>
 
+#include <fcntl.h>
+#include <unistd.h>
+
 #include <cstring>
 #include <functional>
+#include <vector>
 #include <mutex>
 #include <string>
 #include <string_view>
@@ -25,12 +29,59 @@
 
 namespace {
 
-bool is_target(const char* name) {
+struct Config {
+  bool enabled = true;
+  std::vector<std::string> targets;
+};
+
+Config read_config(int dir_fd) {
+  Config c;
+  c.targets = {"com.google.android.gms", "com.google.android.apps.maps"};
+  if (dir_fd < 0) return c;
+  int fd = openat(dir_fd, "config.conf", O_RDONLY | O_CLOEXEC);
+  if (fd < 0) return c;
+  std::string data;
+  char buf[1024];
+  ssize_t n;
+  while ((n = read(fd, buf, sizeof(buf))) > 0) data.append(buf, (size_t) n);
+  close(fd);
+  if (data.empty()) return c;
+
+  std::vector<std::string> targets;
+  size_t pos = 0;
+  while (pos <= data.size()) {
+    size_t nl = data.find('\n', pos);
+    std::string line = data.substr(pos, nl == std::string::npos ? std::string::npos : nl - pos);
+    pos = (nl == std::string::npos) ? data.size() + 1 : nl + 1;
+    while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+    size_t b = line.find_first_not_of(" \t");
+    if (b == std::string::npos) continue;
+    line = line.substr(b);
+    if (line[0] == '#') continue;
+    size_t eq = line.find('=');
+    if (eq == std::string::npos) continue;
+    std::string k = line.substr(0, eq), v = line.substr(eq + 1);
+    while (!v.empty() && (v.front() == ' ' || v.front() == '\t')) v.erase(0, 1);
+    if (k == "enabled") c.enabled = (v != "0");
+    else if (k == "target" && !v.empty()) targets.push_back(v);
+  }
+  if (!targets.empty()) c.targets = targets;
+  return c;
+}
+
+bool is_target(const Config& c, const char* name) {
   if (!name) return false;
-  static const char* kTargets[] = {"com.google.android.gms", "com.google.android.apps.maps"};
-  for (const char* t : kTargets) {
-    const size_t n = strlen(t);
-    if (strncmp(name, t, n) == 0 && (name[n] == '\0' || name[n] == ':')) return true;
+  for (const std::string& t : c.targets) {
+    if (t == "android" || t == "system_server") continue;
+    const size_t n = t.size();
+    if (strncmp(name, t.c_str(), n) == 0 && (name[n] == '\0' || name[n] == ':')) return true;
+  }
+  return false;
+}
+
+bool server_target(const Config& c) {
+  for (const std::string& t : c.targets) {
+    if (t == "android" || t == "system_server") return true;
   }
   return false;
 }
@@ -277,9 +328,13 @@ class VeloraHook : public zygisk::ModuleBase {
     const char* n = env_->GetStringUTFChars(args->nice_name, nullptr);
     if (n) {
       name_ = n;
-      target_ = is_target(n);
       env_->ReleaseStringUTFChars(args->nice_name, n);
     }
+    if (name_.empty()) return;
+    int dir_fd = api_ ? api_->getModuleDir() : -1;
+    Config cfg = read_config(dir_fd);
+    if (dir_fd >= 0) close(dir_fd);
+    target_ = cfg.enabled && is_target(cfg, name_.c_str());
   }
 
   void postAppSpecialize(const zygisk::AppSpecializeArgs*) override {
@@ -291,7 +346,10 @@ class VeloraHook : public zygisk::ModuleBase {
   }
 
   void preServerSpecialize(zygisk::ServerSpecializeArgs*) override {
-    target_ = true;
+    int dir_fd = api_ ? api_->getModuleDir() : -1;
+    Config cfg = read_config(dir_fd);
+    if (dir_fd >= 0) close(dir_fd);
+    target_ = cfg.enabled && server_target(cfg);
     name_ = "system_server";
   }
 

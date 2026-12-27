@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Velora Hook</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin:0; padding:18px; font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+         background:#0e1621; color:#e8edf3; }
+  h1 { font-size:20px; margin:0 0 4px; color:#ffd166; letter-spacing:.06em; }
+  .sub { color:#8b97a6; font-size:12px; margin-bottom:16px; }
+  .card { background:#16222f; border:1px solid #27384a; border-radius:16px; padding:14px; margin-bottom:14px; }
+  .row { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:8px 0; }
+  label.t { flex:1; font-size:14px; }
+  input[type=text] { flex:1; background:#0e1621; border:1px solid #2d3e52; color:#fff; border-radius:10px;
+                     padding:10px 12px; font-size:14px; }
+  button { background:#ffd166; color:#0e1621; border:0; border-radius:12px; padding:12px 16px;
+           font-weight:700; font-size:14px; width:100%; margin-top:10px; }
+  button.ghost { background:#22303f; color:#cfe0ee; }
+  pre { background:#0a1017; border:1px solid #22303f; border-radius:12px; padding:12px; font-size:11px;
+        line-height:1.45; overflow:auto; max-height:320px; white-space:pre-wrap; word-break:break-all; color:#b7c6d4; }
+  .muted { color:#8b97a6; font-size:12px; line-height:1.5; }
+  .ok { color:#4caf50; } .bad { color:#ef5350; }
+  .pill { display:inline-block; padding:4px 10px; border-radius:999px; font-size:11px; border:1px solid #33475c; }
+</style>
+</head>
+<body>
+  <h1>VELORA HOOK</h1>
+  <div class="sub" id="moddir">module dir: …</div>
+
+  <div class="card">
+    <div class="row">
+      <label class="t" for="enabled">Enable module</label>
+      <input type="checkbox" id="enabled">
+    </div>
+    <div class="muted">Targets (packages). <b>android</b> = system_server. Changes need a soft reboot.</div>
+    <div id="targets"></div>
+    <div class="row" style="margin-top:8px">
+      <input type="text" id="newPkg" placeholder="add package, e.g. com.velora.ridekit">
+      <button class="ghost" style="width:auto;margin:0" onclick="addTarget()">Add</button>
+    </div>
+    <button onclick="save()">SAVE</button>
+  </div>
+
+  <div class="card">
+    <div class="row"><label class="t">Status</label><span class="pill" id="status">…</span></div>
+    <pre id="statusBox">…</pre>
+  </div>
+
+  <div class="card">
+    <div class="row"><label class="t">Log</label></div>
+    <button class="ghost" onclick="loadLog()">SHOW LOG</button>
+    <pre id="log">…</pre>
+  </div>
+
+<script>
+function q(s){ return "'" + String(s).replace(/'/g, "'\\''") + "'"; }
+function ex(cmd){ try { const r = window.ksu && ksu.exec ? ksu.exec(cmd) : ""; return r || ""; } catch(e){ return ""; } }
+
+const CANDIDATES = ["/data/.dusk/pmods/velorahook", "/data/adb/modules/velorahook", "/data/adb/pmods/velorahook"];
+let MODDIR = CANDIDATES[0];
+let cfg = { enabled: true, targets: [] };
+
+function detectDir(){
+  for (const d of CANDIDATES){
+    if (ex("test -d " + q(d) + " && echo ok").indexOf("ok") >= 0){ MODDIR = d; break; }
+  }
+  document.getElementById("moddir").textContent = "module dir: " + MODDIR;
+}
+
+function load(){
+  const txt = ex("cat " + q(MODDIR + "/config.conf") + " 2>/dev/null");
+  cfg = { enabled: true, targets: [] };
+  txt.split(/\r?\n/).forEach(line => {
+    line = line.trim(); if (!line || line[0] === '#') return;
+    const i = line.indexOf('='); if (i < 0) return;
+    const k = line.slice(0, i).trim(), v = line.slice(i + 1).trim();
+    if (k === "enabled") cfg.enabled = v !== "0";
+    if (k === "target" && v) cfg.targets.push(v);
+  });
+  if (!cfg.targets.length) cfg.targets = ["android","com.google.android.gms","com.google.android.apps.maps"];
+  render();
+}
+
+function render(){
+  document.getElementById("enabled").checked = cfg.enabled;
+  const box = document.getElementById("targets");
+  box.innerHTML = "";
+  cfg.targets.forEach((t, idx) => {
+    const d = document.createElement("div");
+    d.className = "row";
+    d.innerHTML = '<label class="t">' + t + '</label>';
+    const b = document.createElement("button");
+    b.className = "ghost"; b.style.width = "auto"; b.style.margin = "0";
+    b.textContent = "Remove";
+    b.onclick = () => { cfg.targets.splice(idx, 1); render(); };
+    d.appendChild(b);
+    box.appendChild(d);
+  });
+}
+
+function addTarget(){
+  const el = document.getElementById("newPkg");
+  const v = el.value.trim();
+  if (v && cfg.targets.indexOf(v) < 0){ cfg.targets.push(v); render(); el.value = ""; }
+}
+
+function save(){
+  cfg.enabled = document.getElementById("enabled").checked;
+  let out = "# VeloraHook config — edited by the module WebUI\n";
+  out += "enabled=" + (cfg.enabled ? "1" : "0") + "\n";
+  cfg.targets.forEach(t => out += "target=" + t + "\n");
+  ex("printf '%s' " + q(out) + " > " + q(MODDIR + "/config.conf"));
+  alert("Saved. Soft reboot to apply.");
+  loadStatus();
+}
+
+function loadStatus(){
+  const s = ex("logcat -d -s vhook 2>/dev/null | tail -n 40");
+  const lines = s.split(/\r?\n/).filter(x => x.trim());
+  const injected = lines.filter(x => x.indexOf("injected") >= 0 || x.indexOf("inject ") >= 0).length;
+  const hooked = lines.filter(x => x.indexOf("hooked") >= 0).length;
+  const el = document.getElementById("status");
+  el.textContent = (hooked > 0 ? "ACTIVE" : (injected > 0 ? "INJECTED" : "NO LOG"));
+  el.className = "pill " + (hooked > 0 ? "ok" : (injected > 0 ? "" : "bad"));
+  const cfgTxt = ex("cat " + q(MODDIR + "/config.conf") + " 2>/dev/null");
+  document.getElementById("statusBox").textContent =
+    "config:\n" + cfgTxt.trim() + "\n\nrecent vhook log:\n" + (lines.slice(-20).join("\n") || "(empty)");
+}
+
+function loadLog(){
+  const s = ex("logcat -d -s vhook 2>/dev/null | tail -n 200");
+  document.getElementById("log").textContent = s.trim() || "(empty)";
+}
+
+detectDir(); load(); loadStatus(); loadLog();
+</script>
+</body>
+</html>
