@@ -36,7 +36,7 @@ struct Config {
 
 Config read_config(int dir_fd) {
   Config c;
-  c.targets = {"com.google.android.gms", "com.google.android.apps.maps"};
+  c.targets = {"android", "com.google.android.gms", "com.google.android.apps.maps"};
   if (dir_fd < 0) return c;
   int fd = openat(dir_fd, "config.conf", O_RDONLY | O_CLOEXEC);
   if (fd < 0) return c;
@@ -260,8 +260,8 @@ bool g_installed = false;
 void install_hooks(JNIEnv* env) {
   if (g_installed) return;
   g_installed = true;
-  if (!init_lsplant(env)) return;
-  if (!load_dex(env)) return;
+  if (!init_lsplant(env)) { LOGE("install: lsplant init failed"); return; }
+  if (!load_dex(env)) { LOGE("install: dex load failed"); return; }
   set_resolver(env);
 
   jclass loc = env->FindClass("android/location/Location");
@@ -335,6 +335,8 @@ class VeloraHook : public zygisk::ModuleBase {
     Config cfg = read_config(dir_fd);
     if (dir_fd >= 0) close(dir_fd);
     target_ = cfg.enabled && is_target(cfg, name_.c_str());
+    if (target_) LOGI("target %s (cfg enabled=%d, %zu entries)", name_.c_str(),
+                      cfg.enabled ? 1 : 0, cfg.targets.size());
   }
 
   void postAppSpecialize(const zygisk::AppSpecializeArgs*) override {
@@ -351,6 +353,8 @@ class VeloraHook : public zygisk::ModuleBase {
     if (dir_fd >= 0) close(dir_fd);
     target_ = cfg.enabled && server_target(cfg);
     name_ = "system_server";
+    LOGI("server target=%d (cfg enabled=%d, %zu entries)", target_ ? 1 : 0,
+         cfg.enabled ? 1 : 0, cfg.targets.size());
   }
 
   void postServerSpecialize(const zygisk::ServerSpecializeArgs*) override {
