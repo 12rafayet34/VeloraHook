@@ -63,7 +63,7 @@ public class VHook {
                     if (play) {
                         Object listener = args.length > 4 ? args[4] : null;
                         if (listener != null) {
-                            onLocationChanged(listener, fakeLocation("gps"));
+                            onLocationChanged(listener, makeLocation("gps"));
                         }
                         return null;
                     }
@@ -71,7 +71,7 @@ public class VHook {
                 case 14: // LocationManager.getCurrentLocation
                     if (play) {
                         Object consumer = args.length > 4 ? args[4] : null;
-                        if (consumer != null) accept(consumer, fakeLocation("gps"));
+                        if (consumer != null) accept(consumer, makeLocation("gps"));
                         return null;
                     }
                     break;
@@ -81,7 +81,7 @@ public class VHook {
                 case 16:
                 case 17: // FusedLocationProviderClient.getLastLocation / getCurrentLocation
                     if (play) {
-                        Object task = forResult(fakeLocation("fused"));
+                        Object task = forResult(makeLocation("fused"));
                         if (task != null) return task;
                     }
                     break;
@@ -89,7 +89,7 @@ public class VHook {
                     if (play) {
                         Object callback = args.length > 2 ? args[2] : null;
                         if (callback != null) {
-                            deliverLocationResult(callback, fakeLocation("fused"));
+                            deliverLocationResult(callback, makeLocation("fused"));
                         }
                         return null;
                     }
