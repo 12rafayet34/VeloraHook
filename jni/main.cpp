@@ -100,9 +100,11 @@ bool init_lsplant(JNIEnv* env) {
   static std::once_flag once;
   static bool ok = false;
   std::call_once(once, [&]() {
-    shadowhook_init(SHADOWHOOK_MODE_UNIQUE, false);
+    int sh_rc = shadowhook_init(SHADOWHOOK_MODE_UNIQUE, false);
+    LOGI("shadowhook_init=%d errno=%d", sh_rc, shadowhook_get_errno());
 
     void* art = xdl_open("libart.so", XDL_DEFAULT);
+    LOGI("xdl_open libart=%p", art);
     if (!art) {
       LOGE("libart.so not found");
       return;
@@ -112,7 +114,10 @@ bool init_lsplant(JNIEnv* env) {
     info.inline_hooker = [](void* target, void* hooker) -> void* {
       void* backup = nullptr;
       void* stub = shadowhook_hook_func_addr(target, hooker, &backup);
-      if (!stub) return nullptr;
+      if (!stub) {
+        LOGE("inline_hooker failed target=%p errno=%d", target, shadowhook_get_errno());
+        return nullptr;
+      }
       std::lock_guard<std::mutex> g(hs().mu);
       hs().stubs[target] = stub;
       return backup;
