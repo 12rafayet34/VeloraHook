@@ -1,6 +1,6 @@
 id=velorahook
 name=Velora Hook
-version=v0.6.3
-versionCode=12
+version=v0.6.4
+versionCode=13
 author=velora
 description=Native location hook for Velora Ride Kit (final)

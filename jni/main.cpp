@@ -158,6 +158,7 @@ jclass g_vhook = nullptr;
 jmethodID g_ctor = nullptr;
 jmethodID g_cb_mid = nullptr;
 jfieldID g_id_fid = nullptr;
+jfieldID g_static_fid = nullptr;
 jfieldID g_backup_fid = nullptr;
 
 bool load_dex(JNIEnv* env) {
@@ -190,6 +191,7 @@ bool load_dex(JNIEnv* env) {
   g_ctor = env->GetMethodID(g_vhook, "<init>", "()V");
   g_cb_mid = env->GetMethodID(g_vhook, "cb", "([Ljava/lang/Object;)Ljava/lang/Object;");
   g_id_fid = env->GetFieldID(g_vhook, "id", "I");
+  g_static_fid = env->GetFieldID(g_vhook, "isStatic", "Z");
   g_backup_fid = env->GetFieldID(g_vhook, "backup", "Ljava/lang/reflect/Method;");
   if (!g_ctor || !g_cb_mid || !g_id_fid || !g_backup_fid) {
     env->ExceptionClear();
@@ -279,6 +281,7 @@ void hook_one(JNIEnv* env, jclass cls, const char* name, const char* sig, int id
     return;
   }
   env->SetIntField(hooker, g_id_fid, id);
+  if (g_static_fid) env->SetBooleanField(hooker, g_static_fid, is_static ? JNI_TRUE : JNI_FALSE);
   jobject cb = env->ToReflectedMethod(g_vhook, g_cb_mid, JNI_FALSE);
   jobject backup = lsplant::Hook(env, target, hooker, cb);
   if (backup) {

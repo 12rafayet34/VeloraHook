@@ -15,6 +15,7 @@ import java.lang.reflect.Method;
  */
 public class VHook {
     public int id;
+    public boolean isStatic;
     public Method backup;
     public static ContentResolver cr;
 
@@ -55,8 +56,9 @@ public class VHook {
                         return Integer.valueOf(0); // MODE_ALLOWED
                     }
                     break;
-                case 11: // Settings.Secure.getString
-                    if (args.length > 2 && "mock_location".equals(args[2])) return null;
+                case 11: // Settings.Secure.getString (static: args = [resolver, key])
+                    int keyIdx = isStatic ? 1 : 2;
+                    if (args.length > keyIdx && "mock_location".equals(args[keyIdx])) return null;
                     break;
                 case 12:
                 case 13: // LocationManager.requestLocationUpdates (2 overloads)
@@ -104,13 +106,39 @@ public class VHook {
 
     private Object callBackup(Object[] args) {
         try {
-            if (backup == null || args == null || args.length == 0) return null;
+            if (backup == null || args == null) return null;
+            if (isStatic) {
+                // static methods have no "this" in the LSPlant args array
+                return backup.invoke(null, args);
+            }
+            if (args.length == 0) return null;
             int n = args.length - 1;
             Object[] rest = new Object[n];
             if (n > 0) System.arraycopy(args, 1, rest, 0, n);
             return backup.invoke(args[0], rest);
         } catch (Throwable t) {
-            return null;
+            return defaultForPrimitive();
+        }
+    }
+
+    /** LSPlant unboxes the returned Object for primitive return types - never hand it null. */
+    private Object defaultForPrimitive() {
+        switch (id) {
+            case 1:
+            case 2:
+                return Double.valueOf(0d);
+            case 3:
+            case 4:
+                return Boolean.FALSE;
+            case 7:
+            case 8:
+            case 9:
+            case 10:
+                return Integer.valueOf(0);
+            case 15:
+                return "gps";
+            default:
+                return null;
         }
     }
 
