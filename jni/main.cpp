@@ -266,6 +266,8 @@ bool set_resolver(JNIEnv* env) {
   return true;
 }
 
+void vh_resolve_cr(JNIEnv* env, jclass) { set_resolver(env); }
+
 void start_lazy_resolver(JavaVM* vm) {
   if (!vm) return;
   LOGI("lazy resolver thread starting");
@@ -459,9 +461,5 @@ class VeloraHook : public zygisk::ModuleBase {
 };
 
 }  // namespace
-
-void vh_resolve_cr(JNIEnv* env, jclass) {
-  set_resolver(env);
-}
 
 REGISTER_ZYGISK_MODULE(VeloraHook)
