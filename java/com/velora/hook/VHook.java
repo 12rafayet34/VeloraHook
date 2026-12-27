@@ -26,6 +26,7 @@ public class VHook {
 
     private static long lastRead = 0;
     private static boolean logged = false;
+    private static boolean cbLogged = false;
     private static long lastMark = 0;
     private static boolean play = false;
     private static double lat = 0d, lon = 0d;
@@ -34,6 +35,11 @@ public class VHook {
 
     public Object cb(Object[] args) {
         try {
+            if (!cbLogged) {
+                cbLogged = true;
+                Log.i("vhook", "cb first in " + android.os.Process.myPid() + " id=" + id
+                        + " argc=" + (args == null ? -1 : args.length));
+            }
             final int hookId = id;
             if (hookId >= 1 && hookId <= 18) refresh();
             switch (hookId) {
@@ -102,7 +108,8 @@ public class VHook {
                 default:
                     break;
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable t) {
+            Log.w("vhook", "cb error id=" + id, t);
         }
         return callBackup(args);
     }
@@ -245,7 +252,8 @@ public class VHook {
             } finally {
                 c.close();
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable t) {
+            Log.w("vhook", "refresh error", t);
         }
     }
 
