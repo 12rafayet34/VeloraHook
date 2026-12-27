@@ -389,15 +389,24 @@ class VeloraHook : public zygisk::ModuleBase {
       env_->ReleaseStringUTFChars(args->nice_name, n);
     }
     if (name_.empty()) return;
-    if (!maybe_target(name_.c_str())) return;
+    if (!maybe_target(name_.c_str())) {
+      // Not one of our targets: get our .so unmapped right after specialize so other apps
+      // (detectors like Duck Detector read /proc/self/maps) never see it.
+      if (api_) api_->setOption(zygisk::DLCLOSE_MODULE_LIBRARY);
+      return;
+    }
     LOGI("preApp name='%s'", name_.c_str());
     int dir_fd = api_ ? api_->getModuleDir() : -1;
     LOGI("module dir fd=%d", dir_fd);
     Config cfg = read_config(dir_fd);
     if (dir_fd >= 0) close(dir_fd);
     target_ = cfg.enabled && is_target(cfg, name_.c_str());
-    if (target_) LOGI("target %s (cfg enabled=%d, %zu entries)", name_.c_str(),
-                      cfg.enabled ? 1 : 0, cfg.targets.size());
+    if (target_) {
+      LOGI("target %s (cfg enabled=%d, %zu entries)", name_.c_str(),
+           cfg.enabled ? 1 : 0, cfg.targets.size());
+    } else {
+      if (api_) api_->setOption(zygisk::DLCLOSE_MODULE_LIBRARY);
+    }
   }
 
   void postAppSpecialize(const zygisk::AppSpecializeArgs*) override {
