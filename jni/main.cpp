@@ -224,6 +224,28 @@ void install_hooks(JNIEnv* env) {
   jclass lm = env->FindClass("android/location/LocationManager");
   hook_one(env, lm, "getLastKnownLocation",
            "(Ljava/lang/String;)Landroid/location/Location;", 6, false);
+  hook_one(env, lm, "requestLocationUpdates",
+           "(Ljava/lang/String;JFLandroid/location/LocationListener;)V", 12, false);
+  hook_one(env, lm, "requestLocationUpdates",
+           "(Ljava/lang/String;JFLandroid/location/LocationListener;Landroid/os/Looper;)V", 13, false);
+  hook_one(env, lm, "getCurrentLocation",
+           "(Ljava/lang/String;Landroid/os/CancellationSignal;Ljava/util/concurrent/Executor;Ljava/util/function/Consumer;)V",
+           14, false);
+  hook_one(env, lm, "getBestProvider",
+           "(Landroid/location/Criteria;Z)Ljava/lang/String;", 15, false);
+  env->ExceptionClear();
+
+  jclass fused = env->FindClass("com/google/android/gms/location/FusedLocationProviderClient");
+  if (fused) {
+    hook_one(env, fused, "getLastLocation", "()Lcom/google/android/gms/tasks/Task;", 16, false);
+    hook_one(env, fused, "getCurrentLocation",
+             "(ILcom/google/android/gms/tasks/CancellationToken;)Lcom/google/android/gms/tasks/Task;",
+             17, false);
+    hook_one(env, fused, "requestLocationUpdates",
+             "(Lcom/google/android/gms/location/LocationRequest;"
+             "Lcom/google/android/gms/location/LocationCallback;Landroid/os/Looper;)V",
+             18, false);
+  }
   env->ExceptionClear();
 
   jclass appops = env->FindClass("android/app/AppOpsManager");

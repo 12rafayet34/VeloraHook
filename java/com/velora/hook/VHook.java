@@ -31,7 +31,7 @@ public class VHook {
     public Object cb(Object[] args) {
         try {
             final int hookId = id;
-            if (hookId >= 1 && hookId <= 6) refresh();
+            if (hookId >= 1 && hookId <= 18) refresh();
             switch (hookId) {
                 case 1: // Location.getLatitude
                     if (play) return Double.valueOf(lat);
@@ -57,6 +57,42 @@ public class VHook {
                     break;
                 case 11: // Settings.Secure.getString
                     if (args.length > 2 && "mock_location".equals(args[2])) return null;
+                    break;
+                case 12:
+                case 13: // LocationManager.requestLocationUpdates (2 overloads)
+                    if (play) {
+                        Object listener = args.length > 4 ? args[4] : null;
+                        if (listener != null) {
+                            onLocationChanged(listener, fakeLocation("gps"));
+                        }
+                        return null;
+                    }
+                    break;
+                case 14: // LocationManager.getCurrentLocation
+                    if (play) {
+                        Object consumer = args.length > 4 ? args[4] : null;
+                        if (consumer != null) accept(consumer, fakeLocation("gps"));
+                        return null;
+                    }
+                    break;
+                case 15: // LocationManager.getBestProvider
+                    if (play) return "gps";
+                    break;
+                case 16:
+                case 17: // FusedLocationProviderClient.getLastLocation / getCurrentLocation
+                    if (play) {
+                        Object task = forResult(fakeLocation("fused"));
+                        if (task != null) return task;
+                    }
+                    break;
+                case 18: // FusedLocationProviderClient.requestLocationUpdates
+                    if (play) {
+                        Object callback = args.length > 2 ? args[2] : null;
+                        if (callback != null) {
+                            deliverLocationResult(callback, fakeLocation("fused"));
+                        }
+                        return null;
+                    }
                     break;
                 default:
                     break;
@@ -98,6 +134,44 @@ public class VHook {
             if (r == null) return;
             r.call(URI, "set_hook_active", null, null);
             lastMark = SystemClock.elapsedRealtime();
+        } catch (Throwable ignored) {
+        }
+    }
+
+
+    private static void onLocationChanged(Object listener, Location loc) {
+        try {
+            Method m = listener.getClass().getMethod("onLocationChanged", Location.class);
+            m.invoke(listener, loc);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void accept(Object consumer, Location loc) {
+        try {
+            Method m = consumer.getClass().getMethod("accept", Object.class);
+            m.invoke(consumer, loc);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static Object forResult(Location loc) {
+        try {
+            Class<?> tasks = Class.forName("com.google.android.gms.tasks.Tasks");
+            Method m = tasks.getMethod("forResult", Object.class);
+            return m.invoke(null, loc);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static void deliverLocationResult(Object callback, Location loc) {
+        try {
+            Class<?> lr = Class.forName("com.google.android.gms.location.LocationResult");
+            Method create = lr.getMethod("create", java.util.List.class);
+            Object result = create.invoke(null, java.util.Collections.singletonList(loc));
+            Method onResult = callback.getClass().getMethod("onLocationResult", lr);
+            onResult.invoke(callback, result);
         } catch (Throwable ignored) {
         }
     }
