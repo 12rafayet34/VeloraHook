@@ -73,6 +73,24 @@ Config read_config(int dir_fd) {
 
 JavaVM* g_vm = nullptr;
 
+// Cheap pre-filter: only these processes are worth asking the module dir for.
+// Touching getModuleDir() for every app in the system (Duck Detector etc.) has side
+// effects in the Zygisk core (daemon round-trip + load-policy restore) and broke some apps.
+bool maybe_target(const char* n) {
+  if (!n || !*n) return false;
+  if (strcmp(n, "android") == 0 || strcmp(n, "system_server") == 0) return true;
+  static const char* kPrefix[] = {
+      "com.google.android.gms",
+      "com.google.android.apps.maps",
+      "com.velora.ridekit",
+  };
+  for (const char* t : kPrefix) {
+    const size_t len = strlen(t);
+    if (strncmp(n, t, len) == 0 && (n[len] == '\0' || n[len] == ':')) return true;
+  }
+  return false;
+}
+
 bool is_target(const Config& c, const char* name) {
   if (!name) return false;
   for (const std::string& t : c.targets) {
@@ -370,8 +388,9 @@ class VeloraHook : public zygisk::ModuleBase {
       name_ = n;
       env_->ReleaseStringUTFChars(args->nice_name, n);
     }
-    LOGI("preApp name='%s'", name_.c_str());
     if (name_.empty()) return;
+    if (!maybe_target(name_.c_str())) return;
+    LOGI("preApp name='%s'", name_.c_str());
     int dir_fd = api_ ? api_->getModuleDir() : -1;
     LOGI("module dir fd=%d", dir_fd);
     Config cfg = read_config(dir_fd);
