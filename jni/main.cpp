@@ -119,9 +119,11 @@ Hs& hs() {
 }
 
 bool init_lsplant(JNIEnv* env) {
-  static std::once_flag once;
+  static std::mutex mu;
   static bool ok = false;
-  std::call_once(once, [&]() {
+  std::lock_guard<std::mutex> lock(mu);
+  if (ok) return true;
+  {
     int sh_rc = shadowhook_init(SHADOWHOOK_MODE_UNIQUE, false);
     LOGI("shadowhook_init=%d errno=%d", sh_rc, shadowhook_get_errno());
 
@@ -129,7 +131,7 @@ bool init_lsplant(JNIEnv* env) {
     LOGI("xdl_open libart=%p", art);
     if (!art) {
       LOGE("libart.so not found");
-      return;
+      return false;
     }
 
     lsplant::InitInfo info{};
@@ -168,7 +170,7 @@ bool init_lsplant(JNIEnv* env) {
 
     ok = lsplant::Init(env, info);
     LOGI("lsplant init: %s", ok ? "ok" : "FAILED");
-  });
+  }
   return ok;
 }
 
@@ -323,10 +325,38 @@ void hook_one(JNIEnv* env, jclass cls, const char* name, const char* sig, int id
 
 bool g_installed = false;
 
+void install_hooks(JNIEnv* env);
+
+void start_retry_install(JavaVM* vm) {
+  if (!vm) return;
+  LOGI("install retry thread starting");
+  std::thread([vm]() {
+    for (int i = 0; i < 60 && !g_installed; ++i) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(500));
+      JNIEnv* env = nullptr;
+      bool attached = false;
+      if (vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) {
+        if (vm->AttachCurrentThread(&env, nullptr) != JNI_OK) continue;
+        attached = true;
+      }
+      if (env && !g_installed) {
+        LOGI("install retry %d", i);
+        install_hooks(env);
+      }
+      if (g_installed) { LOGI("install retry succeeded"); break; }
+      if (attached) vm->DetachCurrentThread();
+    }
+  }).detach();
+}
+
 void install_hooks(JNIEnv* env) {
   if (g_installed) return;
+  if (!init_lsplant(env)) {
+    LOGE("install: lsplant init failed (will retry)");
+    start_retry_install(g_vm);
+    return;
+  }
   g_installed = true;
-  if (!init_lsplant(env)) { LOGE("install: lsplant init failed"); return; }
   if (!load_dex(env)) { LOGE("install: dex load failed"); return; }
   if (!set_resolver(env)) start_lazy_resolver(g_vm);
 

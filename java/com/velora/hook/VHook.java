@@ -5,6 +5,7 @@ import android.database.Cursor;
 import android.location.Location;
 import android.net.Uri;
 import android.os.SystemClock;
+import android.util.Log;
 import java.lang.reflect.Method;
 
 /**
@@ -24,6 +25,7 @@ public class VHook {
     private static final long CACHE_MS = 250;
 
     private static long lastRead = 0;
+    private static boolean logged = false;
     private static long lastMark = 0;
     private static boolean play = false;
     private static double lat = 0d, lon = 0d;
@@ -227,6 +229,11 @@ public class VHook {
                 if (c.moveToFirst()) {
                     play = intCol(c, "play") == 1;
                     lat = dblCol(c, "lat", lat);
+                    if (!logged) {
+                        logged = true;
+                        Log.i("vhook", "VHook active in " + android.os.Process.myPid()
+                                + " play=" + play + " lat=" + lat + " lon=" + lon);
+                    }
                     lon = dblCol(c, "lon", lon);
                     acc = (float) dblCol(c, "acc", acc);
                     speed = (float) dblCol(c, "speed", speed);
