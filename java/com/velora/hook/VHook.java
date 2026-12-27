@@ -17,6 +17,7 @@ public class VHook {
     public int id;
     public Method backup;
     public static ContentResolver cr;
+    public static native void resolveCr();
 
     private static final Uri URI = Uri.parse("content://com.velora.ridekit.coords/coord");
     private static final long CACHE_MS = 250;
@@ -131,6 +132,10 @@ public class VHook {
     public static void markActive() {
         try {
             ContentResolver r = cr;
+            if (r == null) {
+                resolveCr();
+                r = cr;
+            }
             if (r == null) return;
             r.call(URI, "set_hook_active", null, null);
             lastMark = SystemClock.elapsedRealtime();
@@ -183,6 +188,10 @@ public class VHook {
         lastRead = now;
         try {
             ContentResolver r = cr;
+            if (r == null) {
+                resolveCr();
+                r = cr;
+            }
             if (r == null) return;
             Cursor c = r.query(URI, null, null, null, null);
             if (c == null) return;

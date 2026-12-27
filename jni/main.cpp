@@ -195,8 +195,7 @@ bool load_dex(JNIEnv* env) {
   return true;
 }
 
-void set_resolver(JNIEnv* env) {
-  if (!g_vhook) return;
+jobject resolve_content_resolver(JNIEnv* env) {
   jobject resolver = nullptr;
 
   jclass at = env->FindClass("android/app/ActivityThread");
@@ -217,8 +216,14 @@ void set_resolver(JNIEnv* env) {
     }
   }
   if (env->ExceptionCheck()) env->ExceptionClear();
+  return resolver;
+}
+
+void set_resolver(JNIEnv* env) {
+  if (!g_vhook) return;
+  jobject resolver = resolve_content_resolver(env);
   if (!resolver) {
-    LOGE("no ContentResolver");
+    LOGE("no ContentResolver yet (will retry lazily)");
     return;
   }
   jfieldID cr_fid = env->GetStaticFieldID(g_vhook, "cr", "Landroid/content/ContentResolver;");
@@ -390,5 +395,10 @@ class VeloraHook : public zygisk::ModuleBase {
 };
 
 }  // namespace
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_velora_hook_VHook_resolveCr(JNIEnv* env, jclass) {
+  set_resolver(env);
+}
 
 REGISTER_ZYGISK_MODULE(VeloraHook)
