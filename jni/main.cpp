@@ -8,8 +8,10 @@
 #include <fcntl.h>
 #include <unistd.h>
 
+#include <chrono>
 #include <cstring>
 #include <functional>
+#include <thread>
 #include <vector>
 #include <mutex>
 #include <string>
@@ -222,7 +224,7 @@ jobject resolve_content_resolver(JNIEnv* env) {
 }
 
 bool set_resolver(JNIEnv* env) {
-  if (!g_vhook) return;
+  if (!g_vhook) return false;
   jobject resolver = resolve_content_resolver(env);
   if (!resolver) {
     LOGE("no ContentResolver yet (will retry in background)");
