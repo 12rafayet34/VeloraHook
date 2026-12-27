@@ -25,9 +25,9 @@ jobs:
 
       - name: Build manager APK
         working-directory: ui
-        run: gradle :app:assembleRelease --no-daemon
+        run: gradle :app:assembleDebug --no-daemon
 
       - uses: actions/upload-artifact@v4
         with:
           name: VeloraHookUI-apk
-          path: ui/app/build/outputs/apk/release/*.apk
+          path: ui/app/build/outputs/apk/debug/*.apk
