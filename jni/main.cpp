@@ -172,6 +172,8 @@ bool init_lsplant(JNIEnv* env) {
   return ok;
 }
 
+void vh_resolve_cr(JNIEnv* env, jclass);
+
 jclass g_vhook = nullptr;
 jmethodID g_ctor = nullptr;
 jmethodID g_cb_mid = nullptr;
@@ -211,6 +213,11 @@ bool load_dex(JNIEnv* env) {
   g_id_fid = env->GetFieldID(g_vhook, "id", "I");
   g_static_fid = env->GetFieldID(g_vhook, "isStatic", "Z");
   g_backup_fid = env->GetFieldID(g_vhook, "backup", "Ljava/lang/reflect/Method;");
+  JNINativeMethod natives[] = {{"resolveCr", "()V", reinterpret_cast<void*>(vh_resolve_cr)}};
+  if (env->RegisterNatives(g_vhook, natives, 1) != 0) {
+    LOGE("RegisterNatives resolveCr failed");
+    env->ExceptionClear();
+  }
   if (!g_ctor || !g_cb_mid || !g_id_fid || !g_backup_fid) {
     env->ExceptionClear();
     LOGE("VHook fields missing");
@@ -263,7 +270,7 @@ void start_lazy_resolver(JavaVM* vm) {
   if (!vm) return;
   LOGI("lazy resolver thread starting");
   std::thread([vm]() {
-    for (int i = 0; i < 30; ++i) {
+    for (int i = 0; i < 200; ++i) {
       std::this_thread::sleep_for(std::chrono::milliseconds(300));
       JNIEnv* env = nullptr;
       bool attached = false;
@@ -452,5 +459,9 @@ class VeloraHook : public zygisk::ModuleBase {
 };
 
 }  // namespace
+
+void vh_resolve_cr(JNIEnv* env, jclass) {
+  set_resolver(env);
+}
 
 REGISTER_ZYGISK_MODULE(VeloraHook)
